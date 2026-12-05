@@ -1,0 +1,20 @@
+{
+  "name": "macchiato",
+  "colors": {
+    "folder": "#a6da95",
+    "branch": "#eed49f",
+    "model": "#c6a0f6",
+    "effort": "#b7bdf8",
+    "contextOk": "#8aadf4",
+    "contextWarn": "#f5a97f",
+    "contextDanger": "#ed8796",
+    "paceOk": "#a6da95",
+    "paceWarn": "#eed49f",
+    "paceDanger": "#ed8796",
+    "muted": "#8087a2",
+    "separator": "#5b6078",
+    "barEmpty": "#363a4f",
+    "text": "#cad3f5",
+    "base": "#24273a"
+  }
+}

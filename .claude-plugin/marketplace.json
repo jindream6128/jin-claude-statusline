@@ -1,0 +1,14 @@
+{
+  "name": "jin-claude-statusline",
+  "description": "Catppuccin status line for the Claude Code terminal (Windows PowerShell 5.1 / PowerShell 7)",
+  "owner": {
+    "name": "jindream6128"
+  },
+  "plugins": [
+    {
+      "name": "jin-claude-statusline",
+      "source": "./",
+      "description": "Catppuccin status line with three modes (compact / default / full), usage bars and a setup wizard"
+    }
+  ]
+}

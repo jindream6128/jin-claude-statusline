@@ -1,0 +1,20 @@
+{
+  "name": "mocha",
+  "colors": {
+    "folder": "#a6e3a1",
+    "branch": "#f9e2af",
+    "model": "#cba6f7",
+    "effort": "#b4befe",
+    "contextOk": "#89b4fa",
+    "contextWarn": "#fab387",
+    "contextDanger": "#f38ba8",
+    "paceOk": "#a6e3a1",
+    "paceWarn": "#f9e2af",
+    "paceDanger": "#f38ba8",
+    "muted": "#7f849c",
+    "separator": "#585b70",
+    "barEmpty": "#313244",
+    "text": "#cdd6f4",
+    "base": "#1e1e2e"
+  }
+}

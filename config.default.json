@@ -1,0 +1,44 @@
+{
+  "mode": "default",
+  "icons": "emoji",
+  "theme": "auto",
+  "colorDepth": "truecolor",
+  "bar": {
+    "style": "block",
+    "height": "3/4",
+    "width": 10
+  },
+  "highlight": {
+    "style": "none",
+    "shape": "round"
+  },
+  "hide": [],
+  "thresholds": {
+    "ctxHint": 80
+  },
+  "dropOrder": ["session", "duration", "date", "cache", "email", "effort", "fast", "tokens", "shortBars", "reset5h", "reset7d"],
+  "modes": {
+    "compact": {
+      "bars": false,
+      "short": true,
+      "lines": [
+        ["folder", "branch", "model", "|", "context", "|", "usage5h", "|", "usage7d"]
+      ]
+    },
+    "default": {
+      "bars": true,
+      "lines": [
+        ["folder", "|", "branch", "|", "model", "effort", "fast", "|", "email"],
+        ["context", "ctxhint", "|", "usage5h", "|", "usage7d"]
+      ]
+    },
+    "full": {
+      "bars": true,
+      "lines": [
+        ["folder", "|", "branch", "|", "model", "effort", "fast", "|", "email"],
+        ["context", "tokens", "ctxhint", "|", "cache", "|", "duration", "|", "session"],
+        ["usage5h", "reset5h", "|", "usage7d", "reset7d", "|", "date"]
+      ]
+    }
+  }
+}

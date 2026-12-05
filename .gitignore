@@ -1,0 +1,6 @@
+# 이 PC 전용 Claude Code 설정.
+# 작업 폴더에서만 새 상태줄을 띄우는 statusLine 이 들어 있어서 저장소에는 올리지 않는다.
+.claude/settings.local.json
+
+# 기획 / 진행 기록(개인 메모). 이 PC 에만 두고 공개 저장소에는 올리지 않는다.
+docs/

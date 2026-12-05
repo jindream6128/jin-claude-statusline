@@ -1,0 +1,20 @@
+{
+  "name": "frappe",
+  "colors": {
+    "folder": "#a6d189",
+    "branch": "#e5c890",
+    "model": "#ca9ee6",
+    "effort": "#babbf1",
+    "contextOk": "#8caaee",
+    "contextWarn": "#ef9f76",
+    "contextDanger": "#e78284",
+    "paceOk": "#a6d189",
+    "paceWarn": "#e5c890",
+    "paceDanger": "#e78284",
+    "muted": "#838ba7",
+    "separator": "#626880",
+    "barEmpty": "#414559",
+    "text": "#c6d0f5",
+    "base": "#303446"
+  }
+}

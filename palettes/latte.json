@@ -1,0 +1,28 @@
+{
+  "name": "latte",
+  "colors": {
+    "folder": "#40a02b",
+    "branch": "#df8e1d",
+    "model": "#8839ef",
+    "effort": "#7287fd",
+    "contextOk": "#1e66f5",
+    "contextWarn": "#fe640b",
+    "contextDanger": "#d20f39",
+    "paceOk": "#40a02b",
+    "paceWarn": "#df8e1d",
+    "paceDanger": "#d20f39",
+    "muted": "#8c8fa1",
+    "separator": "#acb0be",
+    "barEmpty": "#ccd0da",
+    "text": "#4c4f69",
+    "base": "#eff1f5"
+  },
+  "barColors": {
+    "contextOk": "#7ca5f5",
+    "contextWarn": "#f7a374",
+    "contextDanger": "#df758e",
+    "paceOk": "#8fc486",
+    "paceWarn": "#e6bb7e",
+    "paceDanger": "#df758e"
+  }
+}

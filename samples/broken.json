@@ -1,0 +1,10 @@
+{
+  "cwd": "C:\\Users\\user\\projects\\abc",
+  "session_id": "sample-broken-0001",
+  "model": {
+    "id": "claude-opus-5-5",
+    "display_name": "Opus 5.5"
+  },
+  "workspace": {
+    "current_dir": "C:\\Users\\user\\projects\\abc",
+    "project_dir": "C:\\Users\\user\\proj

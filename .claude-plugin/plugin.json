@@ -1,0 +1,12 @@
+{
+  "name": "jin-claude-statusline",
+  "version": "0.1.0",
+  "description": "Catppuccin status line with three modes (compact / default / full), usage bars and a setup wizard",
+  "author": {
+    "name": "jindream6128"
+  },
+  "homepage": "https://github.com/jindream6128/jin-claude-statusline",
+  "repository": "https://github.com/jindream6128/jin-claude-statusline",
+  "license": "MIT",
+  "keywords": ["statusline", "status-line", "catppuccin", "powershell", "theme"]
+}
