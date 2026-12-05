@@ -1,6 +1,6 @@
 ---
 name: setup
-description: Install or reconfigure the jin-claude-statusline status line (display mode, hidden items, theme). Also re-run after a plugin update to install the new version.
+description: Install or reconfigure the jin-claude-statusline status line (display mode, hidden items, theme). After a plugin update, use /jin-claude-statusline:update instead to keep the current settings.
 disable-model-invocation: true
 allowed-tools: AskUserQuestion, Read
 ---
@@ -71,6 +71,6 @@ Join all ticked item names with commas; use `none` if nothing was ticked. Run on
 
 - Exit code 0: tell the user it is installed, show the paths of the settings backup and personal settings from the output,
   and say the status line appears on the next refresh (no restart needed). Mention `/jin-claude-statusline:mode`,
-  `/jin-claude-statusline:theme` and `/jin-claude-statusline:uninstall`.
+  `/jin-claude-statusline:theme`, `/jin-claude-statusline:update` (after a plugin update) and `/jin-claude-statusline:uninstall`.
 - Any other exit code: show the `ERROR:` line. The script stops before touching `settings.json` when something is wrong,
   so nothing needs to be undone.

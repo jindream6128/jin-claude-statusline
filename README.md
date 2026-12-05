@@ -91,6 +91,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File scripts/install.ps1 -Mode de
 | `/jin-claude-statusline:setup` | 처음 설치, 또는 모드·숨길 항목·테마를 다시 고르기 |
 | `/jin-claude-statusline:mode full` | 모드만 바꾸기 (`compact` / `default` / `full`) |
 | `/jin-claude-statusline:theme latte` | 테마만 바꾸기 (`auto` / `latte` / `frappe` / `macchiato` / `mocha`) |
+| `/jin-claude-statusline:update` | 플러그인을 업데이트한 뒤 새 버전 적용 (설정은 그대로, 질문 없음) |
 | `/jin-claude-statusline:uninstall` | 상태줄 제거 (원래 쓰던 상태줄로 되돌림) |
 
 모드와 테마는 바로 다음 갱신 때 반영됩니다.
@@ -161,15 +162,34 @@ powershell -NoProfile -ExecutionPolicy Bypass -File scripts/install.ps1 -Mode de
 
 ## 업데이트
 
-새 버전이 나오면 플러그인을 업데이트한 뒤 `setup` 을 한 번 더 실행합니다(고정 경로의 렌더러를 새 버전으로 복사).
-`/plugin` 메뉴에서 업데이트해도 되고, 터미널에서는 다음과 같습니다.
+상태줄은 고정 경로 `~/.claude/jin-claude-statusline/` 에 복사해 둔 렌더러를 실행합니다.
+그래서 **플러그인만 업데이트해서는 상태줄이 바뀌지 않고**, 아래 세 단계를 차례로 해야 합니다.
 
-```
-claude plugin marketplace update jin-claude-statusline
-claude plugin update jin-claude-statusline@jin-claude-statusline
-```
+1. 플러그인 업데이트: `/plugin` 메뉴에서 업데이트하거나, 터미널에서
+   ```
+   claude plugin marketplace update jin-claude-statusline
+   claude plugin update jin-claude-statusline@jin-claude-statusline
+   ```
+2. Claude Code 에서 `/reload-plugins` (또는 재시작). 이래야 새 버전의 파일을 씁니다.
+3. `/jin-claude-statusline:update`
 
-그다음 Claude Code 에서 `/reload-plugins`(또는 재시작) 후 `/jin-claude-statusline:setup`.
+`update` 는 아무것도 묻지 않고, 모드·숨길 항목·테마를 그대로 둔 채 렌더러만 새 버전으로 바꿉니다.
+
+- 새 렌더러를 임시 폴더에서 먼저 시험 실행합니다. 실패하면 지금 쓰는 상태줄과 `settings.json` 은 그대로 둡니다.
+- `settings.json` 은 `statusLine` 항목이 바뀌어야 할 때만 백업하고 고칩니다.
+- `Version: 0.1.0 -> 0.2.0` 처럼 바뀐 버전을 보여 줍니다. `Already up to date` 가 나오면 1·2 단계가 아직 반영되지 않은 것입니다.
+- 설치되어 있지 않으면 아무것도 바꾸지 않고 `setup` 을 안내합니다.
+
+`setup` 을 다시 실행해도 새 버전이 설치되지만, 그때는 모드·숨길 항목·테마를 다시 고르게 됩니다.
+
+플러그인 없이 설치했다면 저장소를 `git pull` 한 뒤 다음을 실행합니다.
+
+```powershell
+# Windows
+powershell -NoProfile -ExecutionPolicy Bypass -File scripts/install.ps1 -Update
+# macOS / Linux
+pwsh -NoProfile -File scripts/install.ps1 -Update
+```
 
 ## 제거
 
@@ -205,8 +225,8 @@ powershell -NoProfile -ExecutionPolicy Bypass -File tests/simulate-install.ps1
 | `statusline.ps1` | 렌더러 (Claude Code 가 상태줄을 그릴 때마다 실행) |
 | `config.default.json` | 기본 설정 (모드별 줄 배치, dropOrder 등) |
 | `palettes/` | 테마별 색 (Catppuccin) |
-| `scripts/install.ps1` | 설치 / 설정 변경(`-ConfigOnly`) / 제거(`-Uninstall`) |
-| `skills/` | 플러그인 명령 (setup / mode / theme / uninstall) |
+| `scripts/install.ps1` | 설치 / 설정 변경(`-ConfigOnly`) / 업데이트(`-Update`) / 제거(`-Uninstall`) |
+| `skills/` | 플러그인 명령 (setup / mode / theme / update / uninstall) |
 | `.claude-plugin/` | 플러그인·마켓플레이스 매니페스트 |
 | `samples/`, `tests/` | 검사용 입력과 검사 스크립트 |
 

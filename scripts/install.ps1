@@ -18,6 +18,16 @@
                   /jin-claude-statusline:mode, :theme 명령이 쓴다. 렌더러가 매번 설정을 다시 읽으므로 재시작은 필요 없다.
     -Uninstall  : statusLine 이 이 렌더러를 가리킬 때만 되돌리고(저장해 둔 이전 statusLine 복원, 없으면 키 삭제),
                   개인 설정 파일과 ~/.claude/jin-claude-statusline/ 를 지운다. settings.json 백업 파일은 남긴다.
+    -Update     : 이미 설치된 상태줄을 이 폴더(플러그인)의 버전으로 바꾼다. /jin-claude-statusline:update 명령이 쓴다.
+                  개인 설정(mode / theme / hide)은 읽지도 쓰지도 않고, 아무것도 묻지 않는다.
+                  1. statusLine 이 이 렌더러를 가리키지 않으면(설치 안 됨) 아무것도 바꾸지 않고 멈춘다.
+                  2. 새 파일을 임시 폴더에 복사해 시험 실행한다. 실패하면 지금 쓰는 렌더러와 settings.json 은 그대로 둔다.
+                  3. 통과하면 고정 경로에 복사하고 version.txt 에 버전을 남긴다.
+                  4. statusLine 이 새로 만들 값과 다를 때만 settings.json 을 백업하고 바꾼다.
+                  플러그인 업데이트(/plugin) -> /reload-plugins 뒤에 실행해야 새 버전 파일이 이 폴더에 있다.
+
+    설치와 업데이트는 플러그인 버전(.claude-plugin/plugin.json 의 version)을 ~/.claude/jin-claude-statusline/version.txt 에 남긴다.
+    업데이트가 "0.1.0 -> 0.2.0" 처럼 무엇이 바뀌는지 보여 주는 데 쓴다.
 
     이 파일은 UTF-8 BOM + CRLF 로 저장한다. 화면 메시지는 영어(콘솔 코드페이지와 상관없이 깨지지 않게), 주석은 한국어.
     Windows PowerShell 5.1 과 PowerShell 7 양쪽에서 동작한다.
@@ -38,6 +48,7 @@
     powershell -NoProfile -ExecutionPolicy Bypass -File scripts/install.ps1
     powershell -NoProfile -ExecutionPolicy Bypass -File scripts/install.ps1 -Mode default -Hide email,cache -Theme auto
     powershell -NoProfile -ExecutionPolicy Bypass -File scripts/install.ps1 -ConfigOnly -Mode full
+    powershell -NoProfile -ExecutionPolicy Bypass -File scripts/install.ps1 -Update
     powershell -NoProfile -ExecutionPolicy Bypass -File scripts/install.ps1 -Uninstall
 #>
 [CmdletBinding()]
@@ -47,6 +58,7 @@ param(
     [string]$Theme,
     [string]$HomeDir,
     [switch]$ConfigOnly,
+    [switch]$Update,
     [switch]$Uninstall
 )
 
@@ -408,6 +420,68 @@ function Test-OurStatusLine {
     return $normalized.Contains(('/.claude/' + $script:AppName + '/statusline.ps1').ToLowerInvariant())
 }
 
+function New-OurStatusLine {
+    # settings.json 에 넣을 statusLine 값을 만든다.
+    # 이미 이 렌더러를 가리키고 있으면(다시 설치 / 업데이트) 사용자가 넣은 다른 키(padding 등)를 유지한다.
+    # refreshInterval 60: 응답이 없을 때도 1분마다 다시 그려 날짜 / 리셋 시각 / 페이스 색이 오래 멈춰 있지 않게 한다.
+    param($Current, [string]$RendererPath)
+    $statusLine = [ordered]@{}
+    if ((Test-OurStatusLine $Current) -and $Current -is [System.Management.Automation.PSCustomObject]) {
+        foreach ($property in $Current.PSObject.Properties) { $statusLine[$property.Name] = $property.Value }
+    }
+    $statusLine['type'] = 'command'
+    $statusLine['command'] = Get-StatusLineCommand $RendererPath
+    $statusLine['refreshInterval'] = 60
+    return $statusLine
+}
+
+# ============================================================================
+# 렌더러 파일 / 버전
+# ============================================================================
+
+function Get-PluginVersion {
+    # 이 폴더(플러그인)의 버전: .claude-plugin/plugin.json 의 version. 파일이 없거나 깨졌거나 값이 없으면 $null.
+    # (버전은 화면 표시용이라 읽지 못해도 설치 / 업데이트를 멈추지 않는다.)
+    $path = Join-Path (Join-Path $script:RootDir '.claude-plugin') 'plugin.json'
+    $manifest = $null
+    try { $manifest = Read-JsonFile $path 'plugin.json' } catch { return $null }
+    $version = [string](Get-Prop $manifest 'version')
+    if ($version.Trim().Length -eq 0) { return $null }
+    return $version.Trim()
+}
+
+function Get-InstalledVersion {
+    # 지금 설치된 버전: ~/.claude/jin-claude-statusline/version.txt. 없으면(version.txt 를 쓰기 전 버전으로 설치) $null.
+    param([hashtable]$Paths)
+    if (-not [System.IO.File]::Exists($Paths.Version)) { return $null }
+    $text = ''
+    try { $text = [System.IO.File]::ReadAllText($Paths.Version, $script:Utf8NoBom).Trim() } catch { return $null }
+    if ($text.Length -eq 0) { return $null }
+    return $text
+}
+
+function Copy-RendererFiles {
+    # 렌더러(statusline.ps1), config.default.json, palettes/*.json 과 version.txt 를 $TargetDir 에 쓴다.
+    # 렌더러는 자기 폴더에서 config.default.json 과 palettes/ 를 찾으므로 이 세 가지가 함께 있어야 한다.
+    param([string]$TargetDir)
+    $themeTarget = Join-Path $TargetDir 'palettes'
+    [void][System.IO.Directory]::CreateDirectory($themeTarget)
+    foreach ($name in @('statusline.ps1', 'config.default.json')) {
+        [System.IO.File]::Copy((Join-Path $script:RootDir $name), (Join-Path $TargetDir $name), $true)
+    }
+    foreach ($file in @(Get-ChildItem -LiteralPath (Join-Path $script:RootDir 'palettes') -Filter '*.json')) {
+        [System.IO.File]::Copy($file.FullName, (Join-Path $themeTarget $file.Name), $true)
+    }
+    $versionPath = Join-Path $TargetDir 'version.txt'
+    $version = Get-PluginVersion
+    if ($null -ne $version) {
+        [System.IO.File]::WriteAllText($versionPath, ($version + "`n"), $script:Utf8NoBom)
+    } elseif ([System.IO.File]::Exists($versionPath)) {
+        # 버전을 모르면 예전 버전 번호를 남겨 두지 않는다(잘못된 번호를 보여 주지 않게)
+        [System.IO.File]::Delete($versionPath)
+    }
+}
+
 # ============================================================================
 # 설치 / 제거
 # ============================================================================
@@ -529,14 +603,7 @@ function Invoke-Install {
     }
 
     # --- 4. 렌더러를 고정 경로로 복사 ---------------------------------------
-    $themeTarget = Join-Path $Paths.Data 'palettes'
-    [void][System.IO.Directory]::CreateDirectory($themeTarget)
-    foreach ($name in @('statusline.ps1', 'config.default.json')) {
-        [System.IO.File]::Copy((Join-Path $script:RootDir $name), (Join-Path $Paths.Data $name), $true)
-    }
-    foreach ($file in @(Get-ChildItem -LiteralPath (Join-Path $script:RootDir 'palettes') -Filter '*.json')) {
-        [System.IO.File]::Copy($file.FullName, (Join-Path $themeTarget $file.Name), $true)
-    }
+    Copy-RendererFiles $Paths.Data
     Write-Step ('Copied the renderer to ' + $Paths.Data)
 
     # --- 5. 시험 실행: 실패하면 settings.json 을 건드리지 않는다 -----------------
@@ -559,15 +626,7 @@ function Invoke-Install {
             [System.IO.File]::Delete($Paths.Previous)
         }
     }
-    # 새 statusLine. 다시 설치하는 경우(이미 이 렌더러)에는 사용자가 넣은 다른 키(padding 등)를 유지한다.
-    # refreshInterval 60: 응답이 없을 때도 1분마다 다시 그려 날짜 / 리셋 시각 / 페이스 색이 오래 멈춰 있지 않게 한다.
-    $statusLine = [ordered]@{}
-    if ($isOurs -and $current -is [System.Management.Automation.PSCustomObject]) {
-        foreach ($property in $current.PSObject.Properties) { $statusLine[$property.Name] = $property.Value }
-    }
-    $statusLine['type'] = 'command'
-    $statusLine['command'] = Get-StatusLineCommand $installed
-    $statusLine['refreshInterval'] = 60
+    $statusLine = New-OurStatusLine $current $installed
     if ($settingsExisted) {
         $backup = Backup-File $Paths.Settings
         Write-Step ('Backed up settings.json: ' + $backup)
@@ -584,6 +643,75 @@ function Invoke-Install {
     Write-Host 'Done. The new status line appears on the next refresh (no restart needed).'
 }
 
+function Invoke-Update {
+    # 설치된 상태줄을 이 폴더의 버전으로 바꾼다. 개인 설정은 건드리지 않는다. (맨 위 -Update 설명 참고)
+    param([hashtable]$Paths)
+    Write-Host ('Updating ' + $script:AppName)
+
+    # --- 1. 설치되어 있는지 먼저 본다 (아니면 아무것도 바꾸지 않는다) ------------------
+    $settings = Read-JsonFile $Paths.Settings 'settings.json'
+    $current = Get-Prop $settings 'statusLine'
+    if (-not (Test-OurStatusLine $current)) {
+        Stop-Install ($script:AppName + ' is not installed (statusLine in ' + $Paths.Settings + ' does not point to it). Run /' + $script:AppName + ':setup first.')
+    }
+
+    # --- 2. 버전 ------------------------------------------------------------
+    # 설치된 버전과 같아도 멈추지 않는다: 같은 버전 안에서 파일이 지워졌거나 손상됐을 때 다시 복사하는 데도 쓴다.
+    $oldVersion = Get-InstalledVersion $Paths
+    $newVersion = Get-PluginVersion
+    $oldText = 'unknown'
+    $newText = 'unknown'
+    if ($null -ne $oldVersion) { $oldText = $oldVersion }
+    if ($null -ne $newVersion) { $newText = $newVersion }
+    if ($null -ne $oldVersion -and $oldVersion -eq $newVersion) {
+        Write-Step ('Already up to date (version ' + $newText + '). Copying the files again anyway.')
+    } else {
+        Write-Step ('Version: ' + $oldText + ' -> ' + $newText)
+    }
+
+    # --- 3. 임시 폴더에서 시험 실행 ----------------------------------------------
+    # 고정 경로에 바로 복사하면, 새 렌더러가 실패할 때 지금 쓰는 상태줄까지 깨진다. 그래서 먼저 임시 폴더에서 돌려 본다.
+    $staging = Join-Path ([System.IO.Path]::GetTempPath()) ($script:AppName + '-update-' + [guid]::NewGuid().ToString('N').Substring(0, 8))
+    try {
+        Copy-RendererFiles $staging
+        $run = Invoke-Renderer (Join-Path $staging 'statusline.ps1') $Paths.Home
+        if (-not $run.Ok) {
+            Stop-Install ('The new renderer failed its test run (' + $run.Detail + '). The installed status line and settings.json were not changed.')
+        }
+        Write-Step 'Test run passed.'
+    } finally {
+        if ([System.IO.Directory]::Exists($staging)) {
+            try { Remove-Item -LiteralPath $staging -Recurse -Force } catch { }
+        }
+    }
+
+    # --- 4. 고정 경로로 복사 ------------------------------------------------------
+    Copy-RendererFiles $Paths.Data
+    Write-Step ('Copied the renderer to ' + $Paths.Data)
+
+    # --- 5. statusLine: 바뀔 것이 있을 때만 백업하고 쓴다 ----------------------------
+    # (업데이트할 때마다 같은 내용의 백업 파일이 쌓이지 않게)
+    $installed = Join-Path $Paths.Data 'statusline.ps1'
+    $statusLine = New-OurStatusLine $current $installed
+    if ((ConvertTo-JsonText $statusLine) -ceq (ConvertTo-JsonText $current)) {
+        Write-Step 'statusLine is already up to date, so settings.json was not changed.'
+    } else {
+        $backup = Backup-File $Paths.Settings
+        Write-Step ('Backed up settings.json: ' + $backup)
+        Set-Prop $settings 'statusLine' $statusLine
+        Write-JsonFile $Paths.Settings $settings
+        Write-Step ('Updated statusLine in ' + $Paths.Settings)
+    }
+
+    # --- 6. 결과: 미리보기는 3 의 시험 실행 출력을 다시 쓴다(고정 경로에 복사한 파일과 같은 파일이라 결과도 같다) ---
+    Write-Host ''
+    Write-Host 'Preview (sample data):'
+    Show-Preview $run.Text
+    Write-Host ''
+    Write-Host ('Done. Updated to version ' + $newText + '. Your mode, theme and hidden items were kept.')
+    Write-Host 'The new version appears on the next refresh (no restart needed).'
+}
+
 # ============================================================================
 # 실행
 # ============================================================================
@@ -594,6 +722,10 @@ try {
     try { [Console]::OutputEncoding = $script:Utf8NoBom } catch { }
 
     if ($ConfigOnly -and $Uninstall) { Stop-Install '-ConfigOnly and -Uninstall cannot be used together.' }
+    # -Update 는 개인 설정을 건드리지 않는 것이 목적이라, 설정을 바꾸는 인자와 함께 쓰지 못하게 한다.
+    if ($Update -and ($ConfigOnly -or $Uninstall -or $PSBoundParameters.ContainsKey('Mode') -or $PSBoundParameters.ContainsKey('Hide') -or $PSBoundParameters.ContainsKey('Theme'))) {
+        Stop-Install '-Update cannot be used with -ConfigOnly, -Uninstall, -Mode, -Hide or -Theme. To change settings, use setup / mode / theme.'
+    }
 
     # 홈 폴더와 경로
     $homePath = $HOME
@@ -611,10 +743,13 @@ try {
         Personal = Join-Path $claudeDir ($script:AppName + '.json')             # 개인 설정
         Settings = Join-Path $claudeDir 'settings.json'                         # Claude Code 사용자 설정
         Previous = Join-Path $dataDir 'previous-statusline.json'                # 설치 전 statusLine
+        Version  = Join-Path $dataDir 'version.txt'                             # 설치된 플러그인 버전
     }
 
     if ($Uninstall) {
         Invoke-Uninstall $paths
+    } elseif ($Update) {
+        Invoke-Update $paths
     } else {
         Invoke-Install $paths $PSBoundParameters
     }

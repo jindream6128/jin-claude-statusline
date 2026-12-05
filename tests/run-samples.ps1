@@ -777,7 +777,7 @@ function Test-PluginFiles {
         Add-Check $checks ([string]$plugin.version -match '^\d+\.\d+\.\d+$') ('plugin.json version 이 semver (' + [string]$plugin.version + ')')
     }
     $skillsOk = $true
-    foreach ($name in @('setup', 'mode', 'theme', 'uninstall')) {
+    foreach ($name in @('setup', 'mode', 'theme', 'update', 'uninstall')) {
         $path = Join-Path (Join-Path (Join-Path $RepoRoot 'skills') $name) 'SKILL.md'
         if (-not [System.IO.File]::Exists($path)) { $skillsOk = $false; continue }
         $text = [System.IO.File]::ReadAllText($path, $Utf8NoBom)
@@ -785,7 +785,7 @@ function Test-PluginFiles {
         # (줄바꿈은 LF / CRLF 어느 쪽이든 받는다)
         if (-not ($text.StartsWith('---') -and [regex]::IsMatch($text, '(?m)^name: ' + $name + '\r?$') -and $text.Contains('${CLAUDE_PLUGIN_ROOT}/scripts/install.ps1'))) { $skillsOk = $false }
     }
-    Add-Check $checks $skillsOk 'skills/setup, mode, theme, uninstall 의 SKILL.md (name, 설치 스크립트 경로)'
+    Add-Check $checks $skillsOk 'skills/setup, mode, theme, update, uninstall 의 SKILL.md (name, 설치 스크립트 경로)'
     Add-Check $checks (-not [System.IO.Directory]::Exists((Join-Path $RepoRoot 'themes'))) 'themes/ 폴더 없음 (Claude Code 가 플러그인의 UI 테마로 읽는 이름이라 palettes/ 를 쓴다)'
     Write-Host '  --- .claude-plugin, skills'
     Write-Checks $checks
@@ -1518,8 +1518,11 @@ function New-InstallHome {
 
 function Invoke-Install {
     # install.ps1 을 가짜 홈으로 한 번 실행한다. $ArgText 는 -HomeDir 뒤에 붙일 인자, $InputBytes 는 터미널 질문에 줄 답.
-    param($Engine, [string]$HomeDir, [string]$ArgText, [byte[]]$InputBytes = [byte[]]::new(0))
+    # $Installer 를 주면 저장소의 install.ps1 대신 그 파일을 실행한다(가짜 플러그인 폴더로 업데이트를 시험할 때).
+    # (PowerShell 변수 이름은 대소문자를 가리지 않으므로 아래 $installPath 와 다른 이름이어야 한다)
+    param($Engine, [string]$HomeDir, [string]$ArgText, [byte[]]$InputBytes = [byte[]]::new(0), [string]$Installer = '')
     $installPath = Join-Path (Join-Path $RepoRoot 'scripts') 'install.ps1'
+    if ($Installer.Length -gt 0) { $installPath = $Installer }
     $arguments = '-NoProfile -File "' + $installPath + '" -HomeDir "' + $HomeDir + '" ' + $ArgText
     if ($IsWin) { $arguments = '-NoProfile -ExecutionPolicy Bypass -File "' + $installPath + '" -HomeDir "' + $HomeDir + '" ' + $ArgText }
     $run = Invoke-Process -Exe $Engine.Exe -Arguments $arguments -InputBytes $InputBytes `
@@ -1536,8 +1539,9 @@ function Get-InstallState {
         SettingsPath = Join-Path $claudeDir 'settings.json'
         PersonalPath = Join-Path $claudeDir ($AppName + '.json')
         PreviousPath = Join-Path $dataDir 'previous-statusline.json'
+        VersionPath  = Join-Path $dataDir 'version.txt'
         DataDir      = $dataDir
-        SettingsBytes = $null; Settings = $null; Personal = $null; Previous = $null
+        SettingsBytes = $null; Settings = $null; Personal = $null; Previous = $null; Version = $null
         Backups      = @(Get-ChildItem -LiteralPath $claudeDir -Filter 'settings.json.bak-*' -File | Sort-Object Name)
     }
     if ([System.IO.File]::Exists($state.SettingsPath)) {
@@ -1546,7 +1550,45 @@ function Get-InstallState {
     }
     if ([System.IO.File]::Exists($state.PersonalPath)) { $state.Personal = ConvertFrom-Json -InputObject ([System.IO.File]::ReadAllText($state.PersonalPath, $Utf8NoBom)) }
     if ([System.IO.File]::Exists($state.PreviousPath)) { $state.Previous = ConvertFrom-Json -InputObject ([System.IO.File]::ReadAllText($state.PreviousPath, $Utf8NoBom)) }
+    if ([System.IO.File]::Exists($state.VersionPath)) { $state.Version = [System.IO.File]::ReadAllText($state.VersionPath, $Utf8NoBom) }
     return $state
+}
+
+# 설치 때 고정 경로로 복사하는 파일(저장소 기준 상대 경로)
+$InstalledFiles = @('statusline.ps1', 'config.default.json', 'palettes/latte.json', 'palettes/frappe.json', 'palettes/macchiato.json', 'palettes/mocha.json')
+
+function Test-CopiedFiles {
+    # 고정 경로의 파일이 저장소의 원본과 바이트 단위로 같은지
+    param([string]$DataDir)
+    foreach ($relative in $InstalledFiles) {
+        $target = Join-Path $DataDir $relative
+        if (-not [System.IO.File]::Exists($target)) { return $false }
+        if (-not (Test-SameBytes ([System.IO.File]::ReadAllBytes($target)) ([System.IO.File]::ReadAllBytes((Join-Path $RepoRoot $relative))))) { return $false }
+    }
+    return $true
+}
+
+function Get-RepoVersion {
+    # 저장소 .claude-plugin/plugin.json 의 version (version.txt 와 비교할 값)
+    $text = [System.IO.File]::ReadAllText((Join-Path (Join-Path $RepoRoot '.claude-plugin') 'plugin.json'), $Utf8NoBom)
+    return [string](ConvertFrom-Json -InputObject $text).version
+}
+
+function New-FakePlugin {
+    # 업데이트 시험용 가짜 플러그인 폴더: 저장소의 설치에 필요한 파일을 복사하고 버전을 $Version 으로 바꾼다.
+    # $RendererText 를 주면 statusline.ps1 을 그 내용으로 바꾼다(시험 실행이 실패하는 새 버전 흉내).
+    # 돌려주는 값은 그 폴더의 scripts/install.ps1 경로.
+    param([string]$Name, [string]$Version, [string]$RendererText = '')
+    $root = Join-Path $Sandbox ('plugin-' + $Name)
+    foreach ($dir in @('scripts', 'samples', 'palettes', '.claude-plugin')) { [void][System.IO.Directory]::CreateDirectory((Join-Path $root $dir)) }
+    foreach ($relative in @($InstalledFiles + @('scripts/install.ps1', 'samples/normal.json'))) {
+        [System.IO.File]::Copy((Join-Path $RepoRoot $relative), (Join-Path $root $relative), $true)
+    }
+    [System.IO.File]::WriteAllText((Join-Path (Join-Path $root '.claude-plugin') 'plugin.json'), ('{ "name": "' + $AppName + '", "version": "' + $Version + '" }'), $Utf8NoBom)
+    if ($RendererText.Length -gt 0) {
+        [System.IO.File]::WriteAllText((Join-Path $root 'statusline.ps1'), $RendererText, $Utf8NoBom)
+    }
+    return (Join-Path (Join-Path $root 'scripts') 'install.ps1')
 }
 
 function Get-JsonWithout {
@@ -1606,12 +1648,8 @@ function Test-Install {
     Add-Check $checks ($state.Backups.Count -eq 1 -and (Test-SameBytes ([System.IO.File]::ReadAllBytes($state.Backups[0].FullName)) $originalBytes)) '백업 = 설치 전 settings.json' ('백업 ' + $state.Backups.Count + '개')
     Add-Check $checks ($null -ne $state.Previous -and $state.Previous.command -eq $oldCommand -and $state.Previous.padding -eq 1) '기존 statusLine 을 previous-statusline.json 에 저장'
     Add-Check $checks ($null -ne $state.Personal -and $state.Personal.mode -eq 'full' -and $state.Personal.theme -eq 'latte' -and (@($state.Personal.hide) -join ',') -eq 'email,cache') '개인 설정 mode / theme / hide' ([System.IO.File]::ReadAllText($state.PersonalPath))
-    $copied = $true
-    foreach ($relative in @('statusline.ps1', 'config.default.json', 'palettes\latte.json', 'palettes\frappe.json', 'palettes\macchiato.json', 'palettes\mocha.json')) {
-        $target = Join-Path $state.DataDir $relative
-        if (-not [System.IO.File]::Exists($target) -or -not (Test-SameBytes ([System.IO.File]::ReadAllBytes($target)) ([System.IO.File]::ReadAllBytes((Join-Path $RepoRoot $relative))))) { $copied = $false }
-    }
-    Add-Check $checks $copied '렌더러 / config.default.json / palettes 4개를 고정 경로로 복사 (원본과 같음)'
+    Add-Check $checks (Test-CopiedFiles $state.DataDir) '렌더러 / config.default.json / palettes 4개를 고정 경로로 복사 (원본과 같음)'
+    Add-Check $checks ($state.Version -eq ((Get-RepoVersion) + "`n")) ('version.txt = plugin.json 의 version (' + (Get-RepoVersion) + ')') ([string]$state.Version)
     Add-Check $checks ($run.Text.Contains('Test run passed') -and $run.Text.Contains($G.Folder)) '시험 실행 통과 + 미리보기 출력'
     Write-Checks $checks
 
@@ -1627,8 +1665,63 @@ function Test-Install {
     Add-Check $checks ($state.Backups.Count -eq 1) '백업을 새로 만들지 않음'
     Write-Checks $checks
 
+    # --- 업데이트: version.txt 가 없는 예전 설치 + 손상된 파일 -> 새로 복사, 개인 설정 / settings.json 그대로 ---
+    $repoVersion = Get-RepoVersion
+    [System.IO.File]::WriteAllText((Join-Path (Join-Path $state.DataDir 'palettes') 'mocha.json'), '{}', $Utf8NoBom)
+    [System.IO.File]::Delete($state.VersionPath)
+    $before = Get-InstallState $homeDir
+    $personalBefore = [System.IO.File]::ReadAllBytes($before.PersonalPath)
+    $run = Invoke-Install $Engine $homeDir '-Update'
+    Show-Run '업데이트: -Update (version.txt 없음, palettes/mocha.json 손상)' $run
+    $state = Get-InstallState $homeDir
+    $checks = New-Object System.Collections.Generic.List[object]
+    Add-Check $checks ($run.ExitCode -eq 0) 'exit 0' $run.Text
+    Add-Check $checks ($run.Text.Contains('Version: unknown -> ' + $repoVersion)) ('Version: unknown -> ' + $repoVersion)
+    Add-Check $checks (Test-SameBytes ([System.IO.File]::ReadAllBytes($state.PersonalPath)) $personalBefore) '개인 설정 그대로 (mode / theme / hide 를 묻지도 바꾸지도 않음)'
+    Add-Check $checks ((Test-SameBytes $state.SettingsBytes $before.SettingsBytes) -and $state.Backups.Count -eq 1 -and $run.Text.Contains('statusLine is already up to date')) 'statusLine 이 같으면 settings.json 그대로, 백업 없음'
+    Add-Check $checks (Test-CopiedFiles $state.DataDir) '고정 경로의 파일을 원본으로 다시 복사 (손상된 파일 복구)'
+    Add-Check $checks ($state.Version -eq ($repoVersion + "`n")) 'version.txt 를 다시 씀' ([string]$state.Version)
+    Add-Check $checks ($run.Text.Contains('Test run passed') -and $run.Text.Contains($G.Folder)) '시험 실행 통과 + 미리보기 출력'
+    Add-Check $checks (@(Get-ChildItem -LiteralPath $TmpDir -Filter ($AppName + '-update-*') -Directory).Count -eq 0) '시험 실행용 임시 폴더를 지움'
+    Write-Checks $checks
+
+    # --- 업데이트: 같은 버전 -> 알려 주고 그래도 다시 복사 ------------------------------
+    $run = Invoke-Install $Engine $homeDir '-Update'
+    Show-Run '업데이트: 같은 버전으로 한 번 더' $run
+    $state = Get-InstallState $homeDir
+    $checks = New-Object System.Collections.Generic.List[object]
+    Add-Check $checks ($run.ExitCode -eq 0 -and $run.Text.Contains('Already up to date (version ' + $repoVersion + ')')) ('exit 0 + Already up to date (version ' + $repoVersion + ')') $run.Text
+    Add-Check $checks ($state.Backups.Count -eq 1) '백업을 새로 만들지 않음'
+    Write-Checks $checks
+
+    # --- 업데이트: 새 버전의 렌더러가 시험 실행에서 실패 -> 설치된 것은 그대로 ---------------------
+    $brokenInstaller = New-FakePlugin 'broken' '9.9.9' "exit 1`r`n"
+    $before = Get-InstallState $homeDir
+    $personalBefore = [System.IO.File]::ReadAllBytes($before.PersonalPath)
+    $run = Invoke-Install $Engine $homeDir '-Update' -Installer $brokenInstaller
+    Show-Run '업데이트: 새 버전(9.9.9) 렌더러가 실패 -> 중단' $run
+    $state = Get-InstallState $homeDir
+    $checks = New-Object System.Collections.Generic.List[object]
+    Add-Check $checks ($run.ExitCode -eq 1 -and $run.Text.Contains('ERROR: The new renderer failed its test run')) 'exit 1 + ERROR: The new renderer failed its test run' $run.Text
+    Add-Check $checks ((Test-CopiedFiles $state.DataDir) -and $state.Version -eq ($repoVersion + "`n")) ('설치된 렌더러와 version.txt 그대로 (' + $repoVersion + ')') ([string]$state.Version)
+    Add-Check $checks ((Test-SameBytes $state.SettingsBytes $before.SettingsBytes) -and (Test-SameBytes ([System.IO.File]::ReadAllBytes($state.PersonalPath)) $personalBefore) -and $state.Backups.Count -eq 1) 'settings.json / 개인 설정 그대로, 백업 없음'
+    Add-Check $checks (@(Get-ChildItem -LiteralPath $TmpDir -Filter ($AppName + '-update-*') -Directory).Count -eq 0) '실패해도 임시 폴더를 지움'
+    Write-Checks $checks
+
+    # --- 업데이트: 새 버전(9.9.9) 으로 -------------------------------------------------
+    $newInstaller = New-FakePlugin 'new' '9.9.9'
+    $run = Invoke-Install $Engine $homeDir '-Update' -Installer $newInstaller
+    Show-Run '업데이트: 새 버전(9.9.9) 플러그인 폴더에서' $run
+    $state = Get-InstallState $homeDir
+    $checks = New-Object System.Collections.Generic.List[object]
+    Add-Check $checks ($run.ExitCode -eq 0 -and $run.Text.Contains('Version: ' + $repoVersion + ' -> 9.9.9')) ('exit 0 + Version: ' + $repoVersion + ' -> 9.9.9') $run.Text
+    Add-Check $checks ($state.Version -eq "9.9.9`n") 'version.txt = 9.9.9' ([string]$state.Version)
+    Write-Checks $checks
+
     # --- 잘못된 인자: 아무것도 바꾸지 않는다 -------------------------------------------
     $wrongCases = @(
+        @{ Title = '업데이트 + 설정 변경: -Update -Mode full'; Args = '-Update -Mode full'; Text = '-Update cannot be used with' },
+        @{ Title = '업데이트 + 설정만 변경: -Update -ConfigOnly'; Args = '-Update -ConfigOnly'; Text = '-Update cannot be used with' },
         @{ Title = '모르는 모드: -Mode wide'; Args = '-Mode wide'; Text = 'Unknown mode' },
         @{ Title = '숨길 수 없는 항목: -ConfigOnly -Hide "folder,bogus"'; Args = '-ConfigOnly -Hide "folder,bogus"'; Text = 'Unknown items to hide: folder, bogus' },
         @{ Title = '모르는 테마: -ConfigOnly -Theme dracula'; Args = '-ConfigOnly -Theme dracula'; Text = 'Unknown theme' },
@@ -1685,6 +1778,21 @@ function Test-Install {
     Add-Check $checks ($null -ne $state.Personal -and @($state.Personal.hide).Count -eq 0 -and $state.Personal.mode -eq 'default') '개인 설정 hide 는 빈 목록' ([System.IO.File]::ReadAllText($state.PersonalPath))
     Write-Checks $checks
 
+    # --- 업데이트: statusLine 이 새로 만들 값과 다름 -> 백업하고 고친다 ---------------------------
+    $settingsText = [System.IO.File]::ReadAllText($state.SettingsPath, $Utf8NoBom)
+    [System.IO.File]::WriteAllText($state.SettingsPath, $settingsText.Replace('"refreshInterval": 60', '"refreshInterval": 30'), $Utf8NoBom)
+    $before = Get-InstallState $homeDir
+    $run = Invoke-Install $Engine $homeDir '-Update'
+    Show-Run '업데이트: statusLine 의 refreshInterval 이 30 -> 60 으로 고침' $run
+    $state = Get-InstallState $homeDir
+    $checks = New-Object System.Collections.Generic.List[object]
+    Add-Check $checks ($run.ExitCode -eq 0 -and $run.Text.Contains('Updated statusLine')) 'exit 0 + Updated statusLine' $run.Text
+    $line = $null
+    if ($state.Settings -isnot [string] -and $null -ne $state.Settings) { $line = $state.Settings.statusLine }
+    Add-Check $checks ($null -ne $before.Settings -and $before.Settings.statusLine.refreshInterval -eq 30 -and $null -ne $line -and $line.refreshInterval -eq 60) 'refreshInterval 30 -> 60' ($Utf8NoBom.GetString([byte[]]$state.SettingsBytes))
+    Add-Check $checks ($state.Backups.Count -eq 1 -and (Test-SameBytes ([System.IO.File]::ReadAllBytes($state.Backups[0].FullName)) $before.SettingsBytes)) '백업 = 업데이트 전 settings.json' ('백업 ' + $state.Backups.Count + '개')
+    Write-Checks $checks
+
     $run = Invoke-Install $Engine $homeDir '-Uninstall'
     Show-Run '제거: 복원할 상태줄이 없음 -> statusLine 삭제' $run
     $state = Get-InstallState $homeDir
@@ -1704,6 +1812,15 @@ function Test-Install {
     $checks = New-Object System.Collections.Generic.List[object]
     Add-Check $checks ($run.ExitCode -eq 0 -and $run.Text.Contains('left unchanged')) 'exit 0 + left unchanged' $run.Text
     Add-Check $checks ((Test-SameBytes $state.SettingsBytes $before.SettingsBytes) -and $state.Backups.Count -eq 0) 'settings.json 그대로, 백업 없음'
+    Write-Checks $checks
+
+    # --- 다른 상태줄을 쓰는 중에 업데이트: 설치 안 됨 -> 아무것도 바꾸지 않는다 -----------------------
+    $run = Invoke-Install $Engine $homeDir '-Update'
+    Show-Run '업데이트: statusLine 이 다른 상태줄 (설치 안 됨) -> 중단' $run
+    $state = Get-InstallState $homeDir
+    $checks = New-Object System.Collections.Generic.List[object]
+    Add-Check $checks ($run.ExitCode -eq 1 -and $run.Text.Contains('ERROR: ' + $AppName + ' is not installed')) ('exit 1 + ERROR: ' + $AppName + ' is not installed') $run.Text
+    Add-Check $checks ((Test-SameBytes $state.SettingsBytes $before.SettingsBytes) -and $state.Backups.Count -eq 0 -and -not [System.IO.Directory]::Exists($state.DataDir)) 'settings.json 그대로, 백업 / 설치 폴더를 만들지 않음'
     Write-Checks $checks
 
     # --- 터미널 질문 (인자 없이 실행): 답을 stdin 으로 넣는다 ----------------------------
